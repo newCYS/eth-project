@@ -1,0 +1,25 @@
+# Runtime databases and logs
+data/scoring.db
+data/isfw-logs/*
+!data/isfw-logs/.gitkeep
+data/av-logs/*
+!data/av-logs/.gitkeep
+data/waf-logs/*
+!data/waf-logs/.gitkeep
+!data/.gitkeep
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# OS / Editor temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/

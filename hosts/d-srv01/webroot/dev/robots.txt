@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /backups/
+Disallow: /var/backups/admin_auth.cfg
+Disallow: /staging/

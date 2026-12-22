@@ -1,0 +1,127 @@
+#!/usr/sbin/nft -f
+# DARTH OBLIVION — ISFW-CORE Segmentation Firewall Ruleset (nftables)
+# Direct port of nftables/segment-isolation.rules chain forward onto isfw-core,
+# isolating dmz-net <-> internal-net <-> domain-net and locking down eth-mgmt.
+
+table inet isfw_core
+delete table inet isfw_core
+
+table inet isfw_core {
+    set range_scored_subnets {
+        type ipv4_addr
+        flags interval
+        elements = {
+            10.77.111.0/24,
+            10.77.112.0/24,
+            10.77.113.0/24,
+            10.77.114.0/24
+        }
+    }
+
+    set target_only_subnets {
+        type ipv4_addr
+        flags interval
+        elements = {
+            10.77.112.0/24,
+            10.77.113.0/24,
+            10.77.114.0/24
+        }
+    }
+
+    chain raw_prerouting {
+        type filter hook prerouting priority raw; policy accept;
+
+        # Asymmetric return hairpin for edge-net -> dmz-net flows:
+        # Inbound edge->dmz SYNs traverse gw-edge/gw-dmz on the host, while
+        # DMZ replies follow default gateway 10.77.112.254 through isfw-core.
+        # Untrack reply-only packets so ct invalid does not drop them; new
+        # outbound dmz->edge SYNs stay tracked and are dropped in forward.
+        iifname "eth-dmz" ip saddr 10.77.112.0/24 ip daddr 10.77.111.0/24 tcp flags & (syn|ack) != syn notrack
+        iifname "eth-dmz" ip saddr 10.77.112.0/24 ip daddr 10.77.111.0/24 icmp type { echo-reply, destination-unreachable, time-exceeded } notrack
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+
+        # 0a. MGMT-NET boundary hard-lock: nothing enters or leaves eth-mgmt via forward
+        iifname "eth-mgmt" counter drop
+        oifname "eth-mgmt" counter drop
+
+        # 0b. Asymmetric reply hairpin back to edge-net via gw-dmz (10.77.112.1)
+        iifname "eth-dmz" oifname "eth-dmz" ip saddr 10.77.112.0/24 ip daddr 10.77.111.0/24 tcp flags & (syn|ack) != syn counter accept
+        iifname "eth-dmz" oifname "eth-dmz" ip saddr 10.77.112.0/24 ip daddr 10.77.111.0/24 icmp type { echo-reply, destination-unreachable, time-exceeded } counter accept
+
+        # 1. Always allow established/related return traffic for permitted flows
+        ct state established,related counter accept
+
+        # 2. Drop invalid packets
+        ct state invalid counter drop
+
+        # 3. MGMT-NET ISOLATION:
+        # Scored target segments (dmz, internal, domain) must NEVER reach mgmt-net (172.20.0.0/24)
+        ip saddr @target_only_subnets ip daddr 172.20.0.0/24 counter drop
+        ip saddr 172.20.0.0/24 ip daddr @target_only_subnets counter drop
+
+        # 4. RUNTIME EGRESS DENY:
+        # No range subnet (10.77.111.0/24 - 10.77.114.0/24) may route out to the internet
+        ip saddr @range_scored_subnets ip daddr != @range_scored_subnets ip daddr != 172.20.0.0/24 counter drop
+
+        # 5. INTRA-SEGMENT L3 TRAFFIC (if routed via gateway):
+        ip saddr 10.77.111.0/24 ip daddr 10.77.111.0/24 counter accept
+        ip saddr 10.77.112.0/24 ip daddr 10.77.112.0/24 counter accept
+        ip saddr 10.77.113.0/24 ip daddr 10.77.113.0/24 counter accept
+        ip saddr 10.77.114.0/24 ip daddr 10.77.114.0/24 counter accept
+
+        # 6. EDGE-NET -> DMZ-NET (if routed via isfw-core):
+        ip saddr 10.77.111.0/24 ip daddr 10.77.112.0/24 counter accept
+
+        # 7. PIVOT 1: DMZ-NET (D-SRV01 10.77.112.10) -> INTERNAL-NET (I-SRV01 10.77.113.10)
+        # Only TCP/22 (OpenSSH / CVE-2026-123158) is allowed from D-SRV01 to I-SRV01.
+        iifname "eth-dmz" oifname "eth-int" ip saddr 10.77.112.10 ip daddr 10.77.113.10 tcp dport 22 counter accept
+
+        # 8. PIVOT 2: INTERNAL-NET (I-SRV01 10.77.113.10) -> DOMAIN-NET (Split by target per P1)
+        # PC-SRV01 (10.77.114.20): SSH foothold only
+        iifname "eth-int" oifname "eth-dom" ip saddr 10.77.113.10 ip daddr 10.77.114.20 tcp dport 22 counter accept
+        # DC-SRV01 (10.77.114.10): AD domain services (Samba AD / Kerberos / SMB / LDAP / RPC)
+        iifname "eth-int" oifname "eth-dom" ip saddr 10.77.113.10 ip daddr 10.77.114.10 tcp dport { 53, 88, 135, 139, 389, 445, 464, 636, 1024-5000 } counter accept
+        iifname "eth-int" oifname "eth-dom" ip saddr 10.77.113.10 ip daddr 10.77.114.10 udp dport { 53, 88, 123, 137, 138, 389, 464 } counter accept
+
+        # 9. DEFAULT DENY all other inter-segment traffic involving range subnets:
+        ip saddr @range_scored_subnets limit rate 10/second log prefix "ISFW-DENY-SRC: "
+        ip saddr @range_scored_subnets counter drop
+        ip daddr @range_scored_subnets limit rate 10/second log prefix "ISFW-DENY-DST: "
+        ip daddr @range_scored_subnets counter drop
+        counter drop
+    }
+
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        iifname "lo" accept
+        ct state established,related counter accept
+
+        # Mgmt-net may NEVER originate connections into isfw-core
+        iifname "eth-mgmt" counter drop
+
+        # Allow gateway ping for troubleshooting/diagnostics on scored segments
+        iifname { "eth-dmz", "eth-int", "eth-dom" } ip protocol icmp icmp type echo-request limit rate 10/second counter accept
+
+        counter drop
+    }
+
+    chain output {
+        type filter hook output priority 0; policy drop;
+
+        oifname "lo" accept
+        ct state established,related counter accept
+
+        # One-way Suricata log shipping from isfw-core to mgmt-net sink only
+        oifname "eth-mgmt" ip daddr 172.20.0.10 tcp dport 8000 counter accept
+        oifname "eth-mgmt" counter drop
+
+        # Router ICMP responses (echo-reply, TTL time-exceeded, unreachable) on scored segments
+        oifname { "eth-dmz", "eth-int", "eth-dom" } ip protocol icmp icmp type { echo-reply, destination-unreachable, time-exceeded } counter accept
+
+        counter drop
+    }
+}

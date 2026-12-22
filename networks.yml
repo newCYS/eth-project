@@ -1,0 +1,59 @@
+# DARTH OBLIVION — Network Architecture Definitions
+# Matches 01-network-architecture.md, 04-docker-infrastructure.md, & 08-internal-segmentation-firewall.md
+#
+# Phase 08 gateway assignment:
+#   - edge-net stays on host gw-edge (10.77.111.1)
+#   - dmz-net, internal-net, and domain-net default gateways point to isfw-core (.254)
+
+networks:
+  edge-net:
+    name: edge-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.111
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.111.0/24
+          gateway: 10.77.111.1
+
+  dmz-net:
+    name: dmz-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.112
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.112.0/24
+          gateway: 10.77.112.254
+
+  internal-net:
+    name: internal-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.113
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.113.0/24
+          gateway: 10.77.113.254
+
+  domain-net:
+    name: domain-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.114
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.114.0/24
+          gateway: 10.77.114.254
+
+  mgmt-net:
+    name: mgmt-net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+          gateway: 172.20.0.1

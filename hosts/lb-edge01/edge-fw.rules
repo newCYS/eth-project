@@ -1,0 +1,32 @@
+#!/usr/sbin/nft -f
+# DARTH OBLIVION — LB-EDGE01 Perimeter Firewall (nftables)
+# Hardened edge perimeter policy: allows only TCP 80/443 on edge-net,
+# enforces connection rate limiting per source, and logs drops.
+
+table inet edge_fw
+delete table inet edge_fw
+
+table inet edge_fw {
+    chain input {
+        type filter hook input priority 0; policy accept;
+
+        # 1. Local loopback interface
+        iif "lo" accept
+
+        # 2. State tracking: accept established and related sessions
+        ct state established,related accept
+        ct state invalid drop
+
+        # 3. Non-edge interfaces (DMZ leg 10.77.112.5, MGMT leg 172.20.0.98) bypass edge filter
+        ip daddr != 10.77.111.10 accept
+
+        # 4. Inbound Edge IP (10.77.111.10): Rate limit new connections per source (DoS/aggressive scan prevention)
+        ip daddr 10.77.111.10 ct state new limit rate over 30/second burst 60 packets log prefix "edge-fw-ratelimit: " drop
+
+        # 5. Inbound Edge IP: Allow only published service ports (HTTP 80, HTTPS 443)
+        ip daddr 10.77.111.10 tcp dport { 80, 443 } ct state new accept
+
+        # 6. Default Deny and Log all other inbound traffic targeting edge perimeter IP
+        ip daddr 10.77.111.10 log prefix "edge-fw-drop: " drop
+    }
+}

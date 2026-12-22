@@ -1,0 +1,51 @@
+bind: 127.0.0.1:9000
+
+log_level: info
+log_file: /dev/stdout
+log_format: console
+
+default_application: oblivion
+
+applications:
+  - name: oblivion
+    directives: |
+      Include @coraza.conf-recommended
+      Include @crs-setup.conf.example
+      Include @owasp_crs/*.conf
+      SecRuleEngine On
+
+      # Exclusion Zone 1 removed per plan 10: dev.oblivion.local /img.php ARGS:file is now
+      # fully evaluated by stock CRS PL1 rules (930100, 930110, 930120, 932160).
+      # Attackers must use double-URL-encoding (%252f...) to bypass WAF decoding.
+
+      # Exclusion Zone 2: admin.oblivion.local -> /dashboard.php -> ARGS:target_host
+      # Scoped to the diagnostics POST field only. CRS v4.25.0 chaining/shell-content
+      # rules are removed as targets for this field; every other field and every
+      # other vhost keeps full CRS evaluation. No global rule removal.
+      SecRule REQUEST_HEADERS:Host "@rx ^admin\.oblivion\.local(:[0-9]+)?$" \
+          "id:10020,phase:1,pass,nolog,t:lowercase,chain"
+          SecRule REQUEST_FILENAME "@streq /dashboard.php" \
+              "ctl:ruleRemoveTargetById=932160;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932161;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932220;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932230;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932231;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932235;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932236;ARGS:target_host,\
+               ctl:ruleRemoveTargetById=932239;ARGS:target_host"
+
+      # Supplementary scoped exclusion: CRS v4.25.0 ships many more 932xxx RCE
+      # rules than the IDs listed above. Without this, the diagnostics field
+      # still blocks plain chained commands ("127.0.0.1;ls" -> 932125/932340)
+      # and the range verifier's base64|sh wrapper (-> 932250/932260). Still
+      # scoped to ARGS:target_host on /dashboard.php of admin.oblivion.local.
+      SecRule REQUEST_HEADERS:Host "@rx ^admin\.oblivion\.local(:[0-9]+)?$" \
+          "id:10021,phase:1,pass,nolog,t:lowercase,chain"
+          SecRule REQUEST_FILENAME "@streq /dashboard.php" \
+              "ctl:ruleRemoveTargetById=932000-932999;ARGS:target_host"
+
+    response_check: false
+    transaction_ttl_ms: 60000
+    log_level: info
+    log_file: /dev/stdout
+    log_format: console

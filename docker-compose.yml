@@ -1,0 +1,290 @@
+services:
+  lb-edge01:
+    build:
+      context: ./hosts/lb-edge01
+    container_name: lb-edge01
+    hostname: lb-edge01
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 100
+    cap_add:
+      - NET_ADMIN
+    networks:
+      edge-net:
+        ipv4_address: 10.77.111.10
+      dmz-net:
+        ipv4_address: 10.77.112.5
+      mgmt-net:
+        ipv4_address: 172.20.0.98
+    environment:
+      - WAF_SHIP_TOKEN=OblivionShipSecret#2026
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  d-srv01:
+    build:
+      context: ./hosts/d-srv01
+    container_name: d-srv01
+    hostname: d-srv01
+    cpus: 1.0
+    mem_limit: 1024m
+    pids_limit: 200
+    networks:
+      dmz-net:
+        ipv4_address: 10.77.112.10
+    volumes:
+      - ./secrets/flags/d-srv01/flag1.txt:/run/flag-secrets/flag1.txt:ro
+      - ./secrets/flags/d-srv01/flag2.txt:/run/flag-secrets/flag2.txt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f -H 'Host: dev.oblivion.local' http://127.0.0.1/placeholder.svg || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  i-srv01:
+    build:
+      context: ./hosts/i-srv01
+    container_name: i-srv01
+    hostname: i-srv01
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 100
+    networks:
+      internal-net:
+        ipv4_address: 10.77.113.10
+    volumes:
+      - ./secrets/flags/i-srv01/flag3.txt:/run/flag-secrets/flag3.txt:ro
+      - ./secrets/flags/i-srv01/flag4.txt:/run/flag-secrets/flag4.txt:ro
+    profiles:
+      - vulnerable
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  i-srv01-patched:
+    build:
+      context: ./hosts/i-srv01-patched
+    container_name: i-srv01-patched
+    hostname: i-srv01
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 100
+    networks:
+      internal-net:
+        ipv4_address: 10.77.113.10
+    volumes:
+      - ./secrets/flags/i-srv01/flag3.txt:/run/flag-secrets/flag3.txt:ro
+      - ./secrets/flags/i-srv01/flag4.txt:/run/flag-secrets/flag4.txt:ro
+    profiles:
+      - patched
+    restart: unless-stopped
+
+  pc-srv01:
+    build:
+      context: ./hosts/pc-srv01
+    container_name: pc-srv01
+    hostname: pc-srv01
+    cpus: 1.0
+    mem_limit: 1024m
+    pids_limit: 150
+    networks:
+      domain-net:
+        ipv4_address: 10.77.114.20
+    volumes:
+      - ./secrets/flags/pc-srv01/flag5.txt:/run/flag-secrets/flag5.txt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/22' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  dc-srv01:
+    build:
+      context: ./hosts/dc-srv01
+    container_name: dc-srv01
+    hostname: dc-srv01
+    cpus: 1.0
+    mem_limit: 1536m
+    pids_limit: 250
+    cap_add:
+      - SYS_ADMIN
+    networks:
+      domain-net:
+        ipv4_address: 10.77.114.10
+    volumes:
+      - ./secrets/flags/dc-srv01/flag6.txt:/run/flag-secrets/flag6.txt:ro
+      - ./secrets/flags/dc-srv01/flag7.txt:/run/flag-secrets/flag7.txt:ro
+      - ./secrets/flags/dc-srv01/flag8.txt:/run/flag-secrets/flag8.txt:ro
+      - ./secrets/flags/dc-srv01/flag9.txt:/run/flag-secrets/flag9.txt:ro
+      - ./secrets/flags/dc-srv01/flag10.txt:/run/flag-secrets/flag10.txt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "smbclient -L //127.0.0.1 -U 'Administrator%OblivionDomainAdmin#2026' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  attacker-01:
+    build:
+      context: ./hosts/attacker-01
+    container_name: attacker-01
+    hostname: attacker-01
+    cpus: 2.0
+    mem_limit: 4096m
+    pids_limit: 300
+    networks:
+      edge-net:
+        ipv4_address: 10.77.111.50
+      player-net:
+        ipv4_address: 172.21.0.50
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./hosts/attacker-01/ad-speedrun:/root/ad-speedrun
+    restart: unless-stopped
+
+  flag-api:
+    build:
+      context: ./mgmt/flag-api
+    container_name: flag-api
+    hostname: flag-api
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      player-net:
+        ipv4_address: 172.21.0.10
+      mgmt-net:
+        ipv4_address: 172.20.0.10
+    volumes:
+      - ./data:/data
+    environment:
+      - ISFW_SHIP_TOKEN=OblivionShipSecret#2026
+      - WAF_SHIP_TOKEN=OblivionShipSecret#2026
+      - AV_SHIP_TOKEN=OblivionShipSecret#2026
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/status')\" || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  isfw-core:
+    build:
+      context: ./hosts/isfw-core
+    container_name: isfw-core
+    hostname: isfw-core
+    cap_add: ["NET_ADMIN"]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.send_redirects: "0"
+      net.ipv4.conf.default.send_redirects: "0"
+    environment:
+      - ISFW_SHIP_TOKEN=OblivionShipSecret#2026
+    networks:
+      dmz-net:
+        ipv4_address: 10.77.112.253
+      internal-net:
+        ipv4_address: 10.77.113.253
+      domain-net:
+        ipv4_address: 10.77.114.253
+      mgmt-net:
+        ipv4_address: 172.20.0.99
+    volumes:
+      - ./data/isfw-logs:/var/log/suricata
+    healthcheck:
+      test: ["CMD-SHELL", "nft list table inet isfw_core >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  av-scanner:
+    build:
+      context: ./hosts/av-scanner
+    container_name: av-scanner
+    hostname: av-scanner
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 50
+    networks:
+      mgmt-net:
+        ipv4_address: 172.20.0.97
+    volumes:
+      - ./hosts/d-srv01/webroot:/scandir/webroot:ro
+      - ./data/av-logs:/var/log/av
+    environment:
+      - AV_SHIP_TOKEN=OblivionShipSecret#2026
+      - LOG_SINK_URL=http://172.20.0.10:8000/api/av-events
+    restart: unless-stopped
+
+networks:
+  edge-net:
+    name: edge-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.111
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.111.0/24
+          gateway: 10.77.111.1
+
+  dmz-net:
+    name: dmz-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.112
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.112.0/24
+          gateway: 10.77.112.254
+
+  internal-net:
+    name: internal-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.113
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.113.0/24
+          gateway: 10.77.113.254
+
+  domain-net:
+    name: domain-net
+    driver: macvlan
+    driver_opts:
+      parent: eth0.114
+      macvlan_mode: bridge
+    ipam:
+      config:
+        - subnet: 10.77.114.0/24
+          gateway: 10.77.114.254
+
+  player-net:
+    name: player-net
+    driver: bridge
+    internal: false
+    ipam:
+      config:
+        - subnet: 172.21.0.0/24
+          gateway: 172.21.0.1
+
+  mgmt-net:
+    name: mgmt-net
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+          gateway: 172.20.0.1

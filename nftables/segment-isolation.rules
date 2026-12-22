@@ -1,0 +1,75 @@
+#!/usr/sbin/nft -f
+# DARTH OBLIVION — Host-Level Isolation Ruleset (nftables)
+# Phase 08 (ISFW): Host nftables retains ONLY:
+#   - mgmt-net isolation (rule 3)
+#   - runtime internet egress-deny (rule 4)
+#   - host gateway input protection + scoped reverse-shell catcher allowance
+#
+# All inter-segment routing and filtering between dmz-net <-> internal-net <-> domain-net
+# has been relocated to container isfw-core (hosts/isfw-core/nftables.rules).
+
+table inet darth_oblivion_isolation
+delete table inet darth_oblivion_isolation
+
+table inet darth_oblivion_isolation {
+    set range_scored_subnets {
+        type ipv4_addr
+        flags interval
+        elements = {
+            10.77.111.0/24,
+            10.77.112.0/24,
+            10.77.113.0/24,
+            10.77.114.0/24
+        }
+    }
+
+    set target_only_subnets {
+        type ipv4_addr
+        flags interval
+        elements = {
+            10.77.112.0/24,
+            10.77.113.0/24,
+            10.77.114.0/24
+        }
+    }
+
+    set attacker_catcher_ports {
+        type inet_service
+        flags interval
+        elements = {
+            4444-4454
+        }
+    }
+
+    chain forward {
+        # Run before Docker's default iptables-nft ACCEPT rules if any
+        type filter hook forward priority -10; policy accept;
+
+        # 1. Always allow established/related return traffic for permitted flows
+        ct state established,related accept
+
+        # 2. Drop invalid packets
+        ct state invalid drop
+
+        # 3. MGMT-NET ISOLATION:
+        # Scored target segments (dmz, internal, domain) must NEVER reach mgmt-net (172.20.0.0/24)
+        ip saddr @target_only_subnets ip daddr 172.20.0.0/24 drop
+        ip saddr 172.20.0.0/24 ip daddr @target_only_subnets drop
+
+        # 4. RUNTIME EGRESS DENY:
+        # No range subnet (10.77.111.0/24 - 10.77.114.0/24) may route out to the internet
+        ip saddr @range_scored_subnets ip daddr != @range_scored_subnets ip daddr != 172.20.0.0/24 drop
+    }
+
+    chain input {
+        type filter hook input priority -10; policy accept;
+
+        # Allow reverse shell callbacks from scored target hosts to attacker catcher listeners on host gateway interfaces
+        iifname { "gw-edge", "gw-dmz", "gw-int", "gw-dom" } ip saddr @target_only_subnets tcp dport @attacker_catcher_ports accept
+
+        # Prevent scored target hosts from probing services on the Docker host via gateway IPs
+        # (Allow only ARP/ICMP ping to gateway IPs if needed, drop TCP/UDP to host)
+        ip saddr @target_only_subnets tcp dport 1-65535 drop
+        ip saddr @target_only_subnets udp dport 1-65535 drop
+    }
+}

@@ -1,0 +1,127 @@
+%YAML 1.1
+---
+# DARTH OBLIVION — ISFW-CORE Suricata Configuration (IDS / Alert-Only Mode)
+# Never drops traffic; observes af-packet on scored zone boundaries only.
+
+vars:
+  address-groups:
+    HOME_NET: "[10.77.111.0/24,10.77.112.0/24,10.77.113.0/24,10.77.114.0/24]"
+    EXTERNAL_NET: "any"
+    HTTP_SERVERS: "$HOME_NET"
+    SSH_SERVERS: "$HOME_NET"
+
+  port-groups:
+    HTTP_PORTS: "80"
+    SSH_PORTS: "22"
+
+default-log-dir: /var/log/suricata/
+default-packet-size: 65535
+
+outputs:
+  - fast:
+      enabled: yes
+      filename: fast.log
+      append: yes
+
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      pcap-file: false
+      community-id: true
+      types:
+        - alert:
+            payload: yes
+            payload-printable: yes
+            packet: no
+            metadata: yes
+        - http:
+            extended: yes
+        - ssh
+        - dns
+        - tls
+        - flow
+
+  - stats:
+      enabled: no
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: yes
+        level: info
+        filename: /var/log/suricata/suricata.log
+
+af-packet:
+  - interface: eth-dmz
+    threads: 1
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    block-size: 131072
+    checksum-checks: no
+  - interface: eth-int
+    threads: 1
+    cluster-id: 98
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    block-size: 131072
+    checksum-checks: no
+  - interface: eth-dom
+    threads: 1
+    cluster-id: 97
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    block-size: 131072
+    checksum-checks: no
+
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+      libhtp:
+        default-config:
+          personality: IDS
+          request-body-limit: 1048576
+          response-body-limit: 1048576
+    # Keep ssh app-layer parser disabled: in Suricata 6, NEWKEYS sets
+    # APP_LAYER_PARSER_NO_INSPECTION_PAYLOAD and blinds post-KEX dsize rules (sid:900002).
+    ssh:
+      enabled: no
+    tls:
+      enabled: yes
+    dns:
+      enabled: yes
+    smb:
+      enabled: yes
+    dcerpc:
+      enabled: yes
+
+stream:
+  memcap: 32mb
+  checksum-validation: no
+  inline: no
+  reassembly:
+    memcap: 64mb
+    depth: 1mb
+    toserver-chunk-size: 2560
+    toclient-chunk-size: 2560
+
+host-os-policy:
+  linux: [0.0.0.0/0]
+
+default-rule-path: /etc/suricata/rules
+rule-files:
+  - local.rules
+
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config

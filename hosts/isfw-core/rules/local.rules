@@ -1,0 +1,18 @@
+# DARTH OBLIVION — ISFW-CORE Suricata Local Rules (IDS / Alert-Only Mode)
+# Never use drop/reject actions; nftables enforces all segmentation blocking.
+
+# 1. Stage 4 Pivot: DMZ -> Internal SSH traffic and CVE-2026-123158 (SSHole) overlong password attempt
+alert tcp 10.77.112.10 any -> 10.77.113.10 22 (msg:"DARTH-OBLIVION DMZ->Internal SSH Pivot Connection Observed"; flow:to_server,established; content:"SSH-"; depth:4; flowbits:isnotset,oblivion_ssh_logged; flowbits:set,oblivion_ssh_logged; sid:900001; rev:2;)
+
+# Distinguish post-KEX oversized SSH client authentication packets (>320B & <1200B payload after 1576B KEXINIT)
+alert tcp 10.77.112.0/24 any -> 10.77.113.0/24 22 (msg:"DARTH-OBLIVION Possible Oversized SSH Auth Payload (Stage 4)"; flow:to_server,established,no_stream; dsize:320<>1200; sid:900002; rev:2;)
+
+# 2. Stage 2 Web RCE: dashboard.php OS Command Injection payload & execution output detection
+alert http any any -> any any (msg:"DARTH-OBLIVION dashboard.php OS Command Injection Payload"; flow:to_server,established; http.uri; content:"dashboard.php"; http.request_body; content:"target_host="; pcre:"/target_host=[^&]*(?:%3[Bb]|%7[Cc]|%26|%60|%24%28|\x3b|\x7c|&|\$\x28|\x60)/"; sid:900010; rev:1;)
+alert tcp 10.77.112.10 80 -> any any (msg:"DARTH-OBLIVION dashboard.php Command Injection Output Observed"; flow:stateless; content:"uid="; content:"(www-data)"; within:30; sid:900011; rev:1;)
+
+# 3. Cross-segment policy violation telemetry (matches blocked boundary crossings)
+alert ip 10.77.111.0/24 any -> [10.77.113.0/24,10.77.114.0/24] any (msg:"DARTH-OBLIVION Policy Violation: Edge-Net Probe Toward Restricted Segment"; flow:stateless; flags:S; sid:900020; rev:1;)
+alert tcp 10.77.112.0/24 any -> 10.77.113.0/24 !22 (msg:"DARTH-OBLIVION Policy Violation: DMZ->Internal Non-SSH Port Probe"; flow:stateless; flags:S; sid:900021; rev:1;)
+alert ip 10.77.112.0/24 any -> 10.77.114.0/24 any (msg:"DARTH-OBLIVION Policy Violation: Direct DMZ->Domain Probe"; flow:stateless; flags:S; sid:900022; rev:1;)
+alert ip [10.77.112.0/24,10.77.113.0/24,10.77.114.0/24] any -> 172.20.0.0/24 any (msg:"DARTH-OBLIVION Policy Violation: Scored Segment -> Mgmt-Net Attempt"; flow:stateless; flags:S; sid:900023; rev:1;)
